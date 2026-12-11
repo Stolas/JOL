@@ -24,6 +24,8 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 @Tag("Builder")
@@ -35,6 +37,9 @@ public class CardDatabaseBuilder {
     private static final String CRYPT_FILE = "vtescrypt";
     private static final String PLAYTEST = "_playtest";
     private static final String KRCG_CARD_IMAGE_BASE_URL = "https://static.krcg.org/card/";
+    // VEKN files a leading article as a suffix ("Art Hole, New York, The"), but KRCG names images
+    // after the name as printed, with the article in front ("theartholenewyork.jpg").
+    private static final Pattern TRAILING_ARTICLE = Pattern.compile("^(.+), (The|An|A|El|La|Le|Les|Los|Il)$");
 
     @Test
     public void buildCardDatabase() throws Exception {
@@ -79,7 +84,7 @@ public class CardDatabaseBuilder {
                 assert inputImagePath.toFile().exists() : String.format("Image %s does not exist - %s", inputImagePath, summaryCard.getDisplayName());
                 Files.copy(inputImagePath, outputImagePath, StandardCopyOption.REPLACE_EXISTING);
             } else {
-                URI imageUri = URI.create(KRCG_CARD_IMAGE_BASE_URL + generateImageName(summaryCard));
+                URI imageUri = URI.create(KRCG_CARD_IMAGE_BASE_URL + generateKrcgImageName(summaryCard));
                 HttpRequest request = HttpRequest.newBuilder(imageUri)
                         .GET()
                         .header("User-Agent", "DeckServer-CardDatabaseBuilder")
@@ -148,7 +153,20 @@ public class CardDatabaseBuilder {
     }
 
     private String generateImageName(SummaryCard card) {
-        String name = card.getDisplayName().toLowerCase()
+        return generateImageName(card, card.getDisplayName());
+    }
+
+    static String generateKrcgImageName(SummaryCard card) {
+        return generateImageName(card, articleFirst(card.getDisplayName()));
+    }
+
+    static String articleFirst(String name) {
+        Matcher matcher = TRAILING_ARTICLE.matcher(name);
+        return matcher.matches() ? matcher.group(2) + " " + matcher.group(1) : name;
+    }
+
+    private static String generateImageName(SummaryCard card, String displayName) {
+        String name = displayName.toLowerCase()
                 .replaceAll("œ", "oe")
                 .replaceAll("[áäã]", "a")
                 .replaceAll("[èéëêě]", "e")
