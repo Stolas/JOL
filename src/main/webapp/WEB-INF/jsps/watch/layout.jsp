@@ -15,6 +15,12 @@
             </li>
             <li class="nav-item" role="presentation">
                 <button class="nav-link px-3 py-2" data-bs-toggle="tab"
+                        data-bs-target="#watchTournamentPane" type="button" role="tab">
+                    Tournament
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link px-3 py-2" data-bs-toggle="tab"
                         onclick="renderStats()"
                         data-bs-target="#statGamesPane" type="button" role="tab">
                     Statistics
@@ -56,6 +62,21 @@
                 <span id="pastGamesCount" class="pg-toolbar__count"></span>
             </div>
             <div id="pastGamesList" class="pg-list"></div>
+        </div>
+        <div class="tab-pane fade" id="watchTournamentPane" role="tabpanel">
+            <div class="px-3 pt-3 pb-1 fw-semibold">Active Tournament Games</div>
+            <table id="watchTournamentGames" class="table table-sm table-hover mb-0">
+                <thead>
+                <tr>
+                    <th>Game</th>
+                    <th>Current Turn</th>
+                    <th>Updated</th>
+                </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+            <div class="px-3 pt-3 pb-1 fw-semibold">Completed Tournament Games</div>
+            <div id="watchTournamentPastList" class="pg-list"></div>
         </div>
         <div class="tab-pane fade overflow-hidden" id="statGamesPane" role="tabpanel">
             <div class="container mt-3">
