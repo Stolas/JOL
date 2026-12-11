@@ -167,6 +167,64 @@ public class CommandParserTest {
         assertEquals("111", destinationCard.getId());
     }
 
+    private java.util.List<CardData> region(String player, RegionType region) {
+        return game.data().getPlayerRegion(player, region).getCards();
+    }
+
+    private CardData find(String player, RegionType region, String... positions) throws CommandException {
+        CommandParser parser = new CommandParser(positions, 0, game);
+        return parser.findCardData(false, false, player, region);
+    }
+
+    @Test
+    public void resolveIndexTest() {
+        assertEquals(0, CommandParser.resolveIndex(1, 3));
+        assertEquals(2, CommandParser.resolveIndex(3, 3));
+        assertEquals(2, CommandParser.resolveIndex(-1, 3));
+        assertEquals(1, CommandParser.resolveIndex(-2, 3));
+        assertEquals(0, CommandParser.resolveIndex(-3, 3));
+        assertEquals(-1, CommandParser.resolveIndex(-4, 3));
+        assertEquals(-1, CommandParser.resolveIndex(0, 3));
+        assertEquals(-1, CommandParser.resolveIndex(4, 3));
+        assertEquals(-1, CommandParser.resolveIndex(-1, 0));
+    }
+
+    @Test
+    public void negativePositionTargetsFromEnd() throws Exception {
+        var ready = region("Player2", RegionType.READY);
+        assertTrue(ready.size() >= 2);
+        assertEquals(ready.get(ready.size() - 1).getId(), find("Player2", RegionType.READY, "-1").getId());
+        assertEquals(ready.get(ready.size() - 2).getId(), find("Player2", RegionType.READY, "-2").getId());
+        assertEquals(ready.get(0).getId(), find("Player2", RegionType.READY, "-" + ready.size()).getId());
+        assertNull(find("Player2", RegionType.READY, "-" + (ready.size() + 1)));
+    }
+
+    @Test
+    public void negativePositionOnAttachedCards() throws Exception {
+        var attached = region("Player1", RegionType.READY).get(1).getCards();
+        assertFalse(attached.isEmpty());
+        String lastAttached = attached.get(attached.size() - 1).getId();
+        assertEquals(lastAttached, find("Player1", RegionType.READY, "2.-1").getId());
+        assertEquals(lastAttached, find("Player1", RegionType.READY, "2", "-1").getId());
+    }
+
+    @Test
+    public void negativeAmountIsNotTreatedAsPosition() throws Exception {
+        CommandParser parser = new CommandParser(new String[]{"1", "-1"}, 0, game);
+        CardData card = parser.findCardData(false, false, true, "Player2", RegionType.READY);
+        assertEquals("111", card.getId());
+        assertEquals(-1, parser.getAmount(0));
+    }
+
+    @Test
+    public void negativePositionWithAmountAfter() throws Exception {
+        var ready = region("Player2", RegionType.READY);
+        CommandParser parser = new CommandParser(new String[]{"-1", "-2"}, 0, game);
+        CardData card = parser.findCardData(false, false, true, "Player2", RegionType.READY);
+        assertEquals(ready.get(ready.size() - 1).getId(), card.getId());
+        assertEquals(-2, parser.getAmount(0));
+    }
+
     @Test
     public void testDefaultPlayer() throws Exception {
         CommandParser commandParser = new CommandParser(new String[]{"move"}, 1, game);

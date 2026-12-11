@@ -961,6 +961,32 @@ public class DoCommandTest {
     }
 
     @Test
+    void burnLastReadyCard() throws CommandException {
+        var ready = game.data().getPlayerRegion("Player2", RegionType.READY).getCards();
+        int size = ready.size();
+        String lastId = ready.get(size - 1).getId();
+        worker.doCommand("Player2", "burn ready -1");
+        var ashHeap = game.data().getPlayerRegion("Player2", RegionType.ASH_HEAP).getCards();
+        assertEquals(lastId, ashHeap.get(ashHeap.size() - 1).getId());
+        assertEquals(size - 1, game.data().getPlayerRegion("Player2", RegionType.READY).getCards().size());
+    }
+
+    @Test
+    void bloodWithNegativePositionAndAmount() throws CommandException {
+        CardData first = game.getCard("111");
+        assertThat(game.getCounters(first), is(6));
+        // "-1" after a position is still the amount
+        worker.doCommand("Player2", "blood ready 1 -1");
+        assertThat(game.getCounters(first), is(5));
+        // "-1" followed by an amount is the last card
+        var ready = game.data().getPlayerRegion("Player2", RegionType.READY).getCards();
+        CardData last = ready.get(ready.size() - 1);
+        int before = game.getCounters(last);
+        worker.doCommand("Player2", "blood ready -1 +2");
+        assertThat(game.getCounters(last), is(before + 2));
+    }
+
+    @Test
     void bloodInvalidAmount() {
         // blood requires + or -
         assertThrows(CommandException.class, () -> worker.doCommand("Player2", "blood ready 1 5"));

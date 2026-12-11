@@ -182,7 +182,7 @@ public record DoCommand(JolGame game, GameModel model) {
 
     void transfer(CommandParser cmdObj, String player) throws CommandException {
         RegionType targetRegion = cmdObj.getRegion(RegionType.UNCONTROLLED);
-        CardData card = cmdObj.findCardData(false, player, targetRegion);
+        CardData card = cmdObj.findCardData(true, false, true, player, targetRegion);
         int amount = cmdObj.getAmount(1);
         if (amount == 0) throw new CommandException("Must transfer an amount");
         int pool = game.getPool(player);
@@ -243,7 +243,7 @@ public record DoCommand(JolGame game, GameModel model) {
     void capacity(CommandParser cmdObj, String player) throws CommandException {
         String targetPlayer = cmdObj.getPlayer(player);
         RegionType targetRegion = cmdObj.getRegion(RegionType.READY);
-        CardData targetCard = cmdObj.findCardData(false, targetPlayer, targetRegion);
+        CardData targetCard = cmdObj.findCardData(true, false, true, targetPlayer, targetRegion);
         int amount = cmdObj.getAmount(0);
         if (amount == 0) throw new CommandException("Must specify an amount of blood");
         game.changeCapacity(player, targetCard.getId(), amount, false);
@@ -282,7 +282,7 @@ public record DoCommand(JolGame game, GameModel model) {
     void blood(CommandParser cmdObj, String player) throws CommandException {
         String targetPlayer = cmdObj.getPlayer(player);
         RegionType targetRegion = cmdObj.getRegion(RegionType.READY);
-        CardData targetCard = cmdObj.findCardData(false, false, targetPlayer, targetRegion);
+        CardData targetCard = cmdObj.findCardData(false, false, true, targetPlayer, targetRegion);
         int amount = cmdObj.getAmount(0);
         if (amount == 0) throw new CommandException("Must specify an amount of blood");
         game.changeCounters(player, targetCard.getId(), amount, false);
