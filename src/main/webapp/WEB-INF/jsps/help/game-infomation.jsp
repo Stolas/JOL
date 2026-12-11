@@ -14,7 +14,9 @@
         JOL uses a system of [PLAYER] [REGION] [INDEX] to work out how to pick a card as either a source, or a
         destination<br/>
         The INDEX represents the location inside the region, starting at 1. When a card is placed on another card, this
-        INDEX value can also represent the parent card, and the position inside the card list.<br/><br/>
+        INDEX value can also represent the parent card, and the position inside the card list.<br/>
+        A negative INDEX counts from the end of the region: -1 is the last card, -2 the one before last, and so on.
+        This also works for attached cards, e.g. 2.-1 is the last card on card 2.<br/><br/>
 
         <h5>Targeting Example</h5>
         <div class="card w-50 w-md-33 w-lg-25 w-xl-20 mb-2">

@@ -15,7 +15,8 @@ import java.util.regex.Pattern;
  */
 class CommandParser {
 
-    private final static Pattern VALID_POSITION_PATTERN = Pattern.compile("(?<!-\\+)\\d+(?:\\.\\d+)*");
+    // Positions are 1-based; a negative value counts from the end (-1 is the last card, -2 the one before, ...).
+    private final static Pattern VALID_POSITION_PATTERN = Pattern.compile("-?\\d+(?:\\.-?\\d+)*");
     private final static Pattern SPECIAL_POSITION_PATTERN = Pattern.compile("random");
 
     final String[] args;
@@ -28,7 +29,12 @@ class CommandParser {
         this.game = game;
     }
 
-    private String[] translateNextPosition(boolean allowRandom) throws CommandException {
+    private String[] translateNextPosition(boolean allowRandom, boolean amountFollows) throws CommandException {
+        // When an amount (e.g. "-1") is expected after the card, a leading "-" token is only a position
+        // if another argument follows it. Otherwise "blood 1 -1" would read "-1" as a position.
+        if (amountFollows && args[ind].startsWith("-") && ind + 1 >= args.length) {
+            return new String[0];
+        }
         if (!SPECIAL_POSITION_PATTERN.matcher(args[ind]).matches() && !VALID_POSITION_PATTERN.matcher(args[ind]).matches()) {
             return new String[0];
         }
@@ -116,13 +122,29 @@ class CommandParser {
 
     }
 
+    /**
+     * Resolves a 1-based position into a 0-based list index. Negative positions count from the end,
+     * so -1 is the last card. Returns -1 when the position is 0 or out of range.
+     */
+    static int resolveIndex(int position, int size) {
+        int index = position > 0 ? position - 1 : size + position;
+        if (position == 0 || index < 0 || index >= size) {
+            return -1;
+        }
+        return index;
+    }
+
     CardData findCardData(boolean greedy, boolean allowRandom, String player, RegionType region) throws CommandException {
+        return findCardData(greedy, allowRandom, false, player, region);
+    }
+
+    CardData findCardData(boolean greedy, boolean allowRandom, boolean amountFollows, String player, RegionType region) throws CommandException {
         RegionData regionData = game.data().getPlayerRegion(player, region);
         var cards = regionData.getCards();
         CardData targetCard = null;
         boolean keepLooking = true;
         while (keepLooking && hasMoreArgs()) {
-            String[] indexes = translateNextPosition(allowRandom);
+            String[] indexes = translateNextPosition(allowRandom, amountFollows);
             if (indexes.length == 0) {
                 break;
             }
@@ -134,7 +156,11 @@ class CommandParser {
                     } else {
                         indexInt = Integer.parseInt(index);
                     }
-                    targetCard = cards.get(indexInt - 1);
+                    int resolved = resolveIndex(indexInt, cards.size());
+                    if (resolved < 0) {
+                        throw new IndexOutOfBoundsException("Invalid card position " + indexInt);
+                    }
+                    targetCard = cards.get(resolved);
                     cards = targetCard.getCards();
                 }
                 ind++;
