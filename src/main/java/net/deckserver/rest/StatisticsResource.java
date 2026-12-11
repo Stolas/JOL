@@ -1,6 +1,9 @@
 package net.deckserver.rest;
 
+import net.deckserver.game.enums.GameFormat;
+import net.deckserver.services.CardService;
 import net.deckserver.services.HistoryService;
+import net.deckserver.storage.json.cards.CardSummary;
 import net.deckserver.services.PlayerService;
 import net.deckserver.storage.json.system.GameHistory;
 import net.deckserver.storage.json.system.PlayerResult;
@@ -45,24 +48,143 @@ public class StatisticsResource {
     @POST
     @Path("/performance/{playerName}/players")
     public Map<String, OpponentStats> getStatsPerOpponent(@PathParam("playerName") String playerName, StatsRequest body) {
-        return getOpponents(HistoryService.getHistory().values(), playerName, body);
+        return getOpponents(multiplayerGames(), playerName, body);
     }
 
     @POST
     @Path("/games")
     public List<GameDuration> getStatsPerGame(StatsRequest body) {
-        return getGameStats(HistoryService.getHistory().values(), body);
+        return getGameStats(multiplayerGames(), body);
     }
 
     @POST
     @Path("/jol")
     public Map<YearMonth, JolStats> getStatsJol(StatsRequest body) {
-        return getJolStats(HistoryService.getHistory().values(), body);
+        return getJolStats(multiplayerGames(), body);
     }
     @POST
     @Path("/performance/{playerName}/decks")
     public List<DeckMatchup> getDeckPerformance(@PathParam("playerName") String playerName, StatsRequest body) {
-        return getDeckMatchs(HistoryService.getHistory().values(), playerName, body);
+        return getDeckMatchs(multiplayerGames(), playerName, body);
+    }
+
+    @POST
+    @Path("/performance/{playerName}/profile")
+    public PlayerProfile getPlayerProfile(@PathParam("playerName") String playerName, StatsRequest body) {
+        List<GameHistory> games = HistoryService.getHistory().values().stream()
+                .filter(game -> !body.isTourney() || isTournamentGame(game))
+                .filter(game -> isInDateRange(game, body))
+                .toList();
+        return buildProfile(games, playerName, CardService::get, PROFILE_TOP_CARDS);
+    }
+
+    /**
+     * Existing win-rate / VP statistics were designed around multiplayer tables, so duels (recorded
+     * since the player profile was added) are kept out of them.
+     */
+    private static Collection<GameHistory> multiplayerGames() {
+        return HistoryService.getHistory().values().stream()
+                .filter(game -> !GameFormat.DUEL.equals(game.getGameFormat()))
+                .toList();
+    }
+
+    static final int PROFILE_TOP_CARDS = 25;
+
+    /**
+     * What a player plays: game formats, main clans and sects of their crypts, and most played cards.
+     * Only games recorded with a format / deck snapshot are counted, older history has neither.
+     */
+    static PlayerProfile buildProfile(Collection<GameHistory> games, String playerName,
+                                      Function<String, CardSummary> cardLookup, int topCards) {
+        Map<String, int[]> formats = new HashMap<>();
+        Map<String, int[]> clans = new HashMap<>();
+        Map<String, int[]> sects = new HashMap<>();
+        Map<String, int[]> cards = new HashMap<>(); // id -> {games, copies}
+        int formatGames = 0;
+        int deckGames = 0;
+
+        for (GameHistory game : games) {
+            PlayerResult result = game.getResults().stream()
+                    .filter(r -> Strings.CI.equals(r.getPlayerName(), playerName))
+                    .findFirst().orElse(null);
+            if (result == null) {
+                continue;
+            }
+            int win = result.isGameWin() ? 1 : 0;
+            if (game.getGameFormat() != null) {
+                formatGames++;
+                tally(formats, game.getGameFormat().getLabel(), win);
+            }
+            Map<String, Integer> deck = result.getDeck();
+            if (deck == null || deck.isEmpty()) {
+                continue;
+            }
+            deckGames++;
+            Map<String, Integer> clanCopies = new HashMap<>();
+            Map<String, Integer> sectCopies = new HashMap<>();
+            deck.forEach((id, count) -> {
+                int[] card = cards.computeIfAbsent(id, k -> new int[2]);
+                card[0]++;
+                card[1] += count;
+                CardSummary summary = cardLookup.apply(id);
+                if (summary != null && summary.isCrypt()) {
+                    summary.getClans().forEach(clan -> clanCopies.merge(clan, count, Integer::sum));
+                    if (StringUtils.isNotBlank(summary.getSect())) {
+                        sectCopies.merge(summary.getSect(), count, Integer::sum);
+                    }
+                }
+            });
+            mostCommon(clanCopies).forEach(clan -> tally(clans, clan, win));
+            mostCommon(sectCopies).forEach(sect -> tally(sects, sect, win));
+        }
+
+        List<CardUsage> topCardList = cards.entrySet().stream()
+                .map(e -> {
+                    CardSummary summary = cardLookup.apply(e.getKey());
+                    String name = summary != null ? summary.getDisplayName() : e.getKey();
+                    boolean crypt = summary != null && summary.isCrypt();
+                    return new CardUsage(e.getKey(), name, crypt, e.getValue()[0], e.getValue()[1]);
+                })
+                .sorted(Comparator.comparingInt(CardUsage::games).reversed()
+                        .thenComparing(Comparator.comparingInt(CardUsage::copies).reversed())
+                        .thenComparing(CardUsage::name, Comparator.nullsLast(String::compareTo)))
+                .limit(topCards)
+                .toList();
+
+        return new PlayerProfile(formatGames, deckGames,
+                toUsage(formats), toUsage(clans), toUsage(sects), topCardList);
+    }
+
+    /** All keys sharing the highest value (a deck split evenly between two clans counts for both). */
+    private static List<String> mostCommon(Map<String, Integer> counts) {
+        int max = counts.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+        if (max == 0) {
+            return List.of();
+        }
+        return counts.entrySet().stream().filter(e -> e.getValue() == max).map(Map.Entry::getKey).toList();
+    }
+
+    private static void tally(Map<String, int[]> map, String key, int win) {
+        int[] counts = map.computeIfAbsent(key, k -> new int[2]);
+        counts[0]++;
+        counts[1] += win;
+    }
+
+    private static List<Usage> toUsage(Map<String, int[]> map) {
+        return map.entrySet().stream()
+                .map(e -> new Usage(e.getKey(), e.getValue()[0], e.getValue()[1]))
+                .sorted(Comparator.comparingInt(Usage::games).reversed().thenComparing(Usage::name))
+                .toList();
+    }
+
+    public record PlayerProfile(int gamesWithFormat, int gamesWithDeck, List<Usage> formats,
+                                List<Usage> clans, List<Usage> sects, List<CardUsage> cards) {
+    }
+
+    public record Usage(String name, int games, int wins) {
+    }
+
+    public record CardUsage(String id, String name, boolean crypt, int games, int copies) {
     }
 
     //Request Body for Statistics
@@ -71,7 +193,7 @@ public class StatisticsResource {
 
     //Get Stats for Player/Deck Statistics
     private Map<String, StatsDto> getStats(StatsRequest body, StatsGenerator generator) {
-        Map<OffsetDateTime, GameHistory> history = HistoryService.getHistory();
+        Collection<GameHistory> history = multiplayerGames();
         Map<String, Integer> gw = new HashMap<>();
         Map<String, Double> vp = new HashMap<>();
         Map<String, Double> vpMax = new HashMap<>();
@@ -83,7 +205,7 @@ public class StatisticsResource {
         Map<String, Integer> currentWinStreak = new HashMap<>();
         Map<String, Integer> maxWinStreak = new HashMap<>();
 
-        history.values().stream()
+        history.stream()
                 .filter(game -> !body.isTourney() || isTournamentGame(game))
                 .filter(game -> isInDateRange(game, body))
                 .sorted(Comparator.comparing(

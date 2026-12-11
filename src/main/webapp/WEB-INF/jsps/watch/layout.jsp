@@ -380,6 +380,15 @@
                             Deck Performance
                         </button>
                     </li>
+                    <li class="nav-item">
+                        <button class="nav-link"
+                                id="personalProfileTab"
+                                data-bs-toggle="tab"
+                                data-bs-target="#personalProfilePane"
+                                type="button">
+                            Play Profile
+                        </button>
+                    </li>
                 </ul>
 
                 <!-- Personal Statistics Sub-Tab Content -->
@@ -451,6 +460,63 @@
                                         <i class="bi bi-filter" onclick="sortTable(8, 'statsPersonalDecks')"></i></th>
                                     <th class="sticky-top bg-white">VP Difference
                                         <i class="bi bi-filter" onclick="sortTable(9, 'statsPersonalDecks')"></i></th>
+                                </tr>
+                                </thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Play Profile -->
+                    <div class="tab-pane fade" id="personalProfilePane">
+                        <div class="overflow-auto pb-3" style="height:73vh;">
+                            <p class="text-muted small" id="statsProfileSummary"></p>
+                            <div class="row">
+                            <div class="col-md-4">
+                                <table id="statsProfileFormats" class="table table-bordered table-sm mb-3"><thead>
+                                    <tr>
+                                        <th class="sticky-top bg-white">Game Type</th>
+                                        <th class="sticky-top bg-white">Games</th>
+                                        <th class="sticky-top bg-white">Wins</th>
+                                        <th class="sticky-top bg-white">Win %</th>
+                                    </tr>
+                                    </thead>
+                                    <tbody></tbody>
+                                </table>
+                            </div>
+                            <div class="col-md-4">
+                                <table id="statsProfileClans" class="table table-bordered table-sm mb-3"><thead>
+                                    <tr>
+                                        <th class="sticky-top bg-white">Main Clan</th>
+                                        <th class="sticky-top bg-white">Games</th>
+                                        <th class="sticky-top bg-white">Wins</th>
+                                        <th class="sticky-top bg-white">Win %</th>
+                                    </tr>
+                                    </thead>
+                                    <tbody></tbody>
+                                </table>
+                            </div>
+                            <div class="col-md-4">
+                                <table id="statsProfileSects" class="table table-bordered table-sm mb-3"><thead>
+                                    <tr>
+                                        <th class="sticky-top bg-white">Main Sect</th>
+                                        <th class="sticky-top bg-white">Games</th>
+                                        <th class="sticky-top bg-white">Wins</th>
+                                        <th class="sticky-top bg-white">Win %</th>
+                                    </tr>
+                                    </thead>
+                                    <tbody></tbody>
+                                </table>
+                            </div>
+                            </div>
+                            <table id="statsProfileCards" class="table table-bordered table-sm mb-0"><thead>
+                                <tr>
+                                    <th class="sticky-top bg-white">Most Played Cards</th>
+                                    <th class="sticky-top bg-white">Type</th>
+                                    <th class="sticky-top bg-white">Games
+                                        <i class="bi bi-filter" onclick="sortTable(2, 'statsProfileCards')"></i></th>
+                                    <th class="sticky-top bg-white">Copies
+                                        <i class="bi bi-filter" onclick="sortTable(3, 'statsProfileCards')"></i></th>
                                 </tr>
                                 </thead>
                                 <tbody></tbody>
