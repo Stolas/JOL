@@ -17,6 +17,7 @@ import net.deckserver.game.validators.ValidationResult;
 import net.deckserver.game.validators.ValidatorFactory;
 import net.deckserver.services.*;
 import net.deckserver.ws.WebSocketRegistry;
+import net.deckserver.storage.json.deck.CardCount;
 import net.deckserver.storage.json.deck.Deck;
 import net.deckserver.storage.json.deck.DeckParser;
 import net.deckserver.storage.json.deck.ExtendedDeck;
@@ -31,6 +32,7 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import static java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME;
@@ -478,14 +480,40 @@ public class JolAdmin {
         return startGame(gameName);
     }
 
+    /**
+     * Card id to number of copies for the deck a player played, read from the per-game deck copy
+     * (which is deleted once the game ends). Returns {@code null} when no deck can be found.
+     */
+    static Map<String, Integer> deckSnapshot(String gameId, RegistrationStatus registration) {
+        if (registration == null || registration.getDeckId() == null) {
+            return null;
+        }
+        ExtendedDeck extendedDeck = DeckService.getGameDeck(gameId, registration.getDeckId());
+        Deck deck = extendedDeck.getDeck();
+        if (deck == null) {
+            return null;
+        }
+        Map<String, Integer> snapshot = new LinkedHashMap<>();
+        Consumer<CardCount> add = card -> {
+            if (card.getId() != null && card.getCount() > 0) {
+                snapshot.merge(String.valueOf(card.getId()), card.getCount(), Integer::sum);
+            }
+        };
+        deck.getCrypt().getCards().forEach(add);
+        deck.getLibrary().getCards().forEach(group -> group.getCards().forEach(add));
+        return snapshot.isEmpty() ? null : snapshot;
+    }
+
     public static synchronized void endGame(String gameName, boolean graceful) {
         GameInfo gameInfo = GameService.get(gameName);
         // try and generate stats for game
         if (gameInfo.getStatus().equals(GameStatus.ACTIVE)) {
             JolGame gameData = GameService.getGameByName(gameName);
-            if (gameData.getPlayers().size() >= 4 && graceful) {
+            boolean recordable = gameData.getPlayers().size() >= 4 || GameFormat.DUEL.equals(gameInfo.getGameFormat());
+            if (recordable && graceful) {
                 GameHistory history = new GameHistory();
                 history.setName(gameName);
+                history.setGameFormat(gameInfo.getGameFormat());
                 String startTime = gameInfo.getUpdated() != null ? gameInfo.getUpdated().format(ISO_OFFSET_DATE_TIME) : " --- ";
                 String endTime = OffsetDateTime.now().format(ISO_OFFSET_DATE_TIME);
                 history.setStarted(startTime);
@@ -493,7 +521,9 @@ public class JolAdmin {
                 boolean hasVp = false;
                 for (String player : gameData.getPlayers()) {
                     PlayerResult result = new PlayerResult();
-                    String deckName = Optional.ofNullable(RegistrationService.getRegistration(gameName, player)).map(RegistrationStatus::getDeckName).orElse("-- no deck name --");
+                    RegistrationStatus registration = RegistrationService.getRegistration(gameName, player);
+                    String deckName = Optional.ofNullable(registration).map(RegistrationStatus::getDeckName).orElse("-- no deck name --");
+                    result.setDeck(deckSnapshot(gameInfo.getId(), registration));
                     double victoryPoints = gameData.getVictoryPoints(player);
                     if (victoryPoints > 0) {
                         hasVp = true;

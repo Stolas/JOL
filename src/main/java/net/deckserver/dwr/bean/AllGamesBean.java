@@ -30,6 +30,7 @@ public class AllGamesBean {
         this.history = HistoryService.getHistory().entrySet().stream()
                 .sorted(Map.Entry.<OffsetDateTime, GameHistory>comparingByKey().reversed())
                 .map(Map.Entry::getValue)
+                .map(GameHistory::withoutDecks)
                 .collect(Collectors.toList());
     }
 

@@ -111,6 +111,7 @@ const DS = {
     statsPerGame:            (treshold, fromDate, toDate, isTourney, opts) => apiPost(`/stats/games`, {treshold, fromDate, toDate, isTourney}, opts),
     statsJol:                (treshold, fromDate, toDate, isTourney, opts) => apiPost(`/stats/jol`, {treshold, fromDate, toDate, isTourney}, opts),
     statsPerformanceDeck:    (playerName, treshold, fromDate, toDate, isTourney, opts) => apiPost(`/stats/performance/${_enc(playerName)}/decks`, {treshold, fromDate, toDate, isTourney}, opts),
+    statsPlayerProfile:      (playerName, treshold, fromDate, toDate, isTourney, opts) => apiPost(`/stats/performance/${_enc(playerName)}/profile`, {treshold, fromDate, toDate, isTourney}, opts),
     updateSiteNotes:         (notes, opts) => apiPut('/admin/site-notes', {notes}, opts),
     clearSiteNotes:          (opts) => apiDel('/admin/site-notes', opts),
 
@@ -3269,6 +3270,10 @@ function renderStats() {
                 createStatsPersonalDeck(data);
             }
         })
+        DS.statsPlayerProfile(player, 0, fromDate, toDate, isTourney, {
+            callback: (data) => createStatsPersonalProfile(data),
+            errorHandler: errorhandler
+        });
     } else if($('#gameStatsTab').hasClass('active')) {
         DS.statsPerGame(0, fromDate, toDate, isTourney,{
             callback: (data) => {
@@ -3357,6 +3362,37 @@ function createStatsPersonalDeck(stats) {
         row.append(deckName, opponentDeckName, gameNames, games, totalWins, totalVP, averageVP, opponentTotalVP, opponentAverageVP, vpDifference);
         table.append(row);
     })
+}
+
+function createStatsPersonalProfile(profile) {
+    const winRate = (entry) => entry.games ? Math.round(entry.wins / entry.games * 100) + "%" : "0%";
+    const fillUsage = (tableId, entries) => {
+        let table = $(tableId);
+        table.empty();
+        $.each(entries || [], function (index, entry) {
+            let row = $("<tr/>").addClass("border-top");
+            row.append($("<td/>").text(entry.name), $("<td/>").text(entry.games),
+                $("<td/>").text(entry.wins), $("<td/>").text(winRate(entry)));
+            table.append(row);
+        });
+    };
+    fillUsage("#statsProfileFormats tbody", profile.formats);
+    fillUsage("#statsProfileClans tbody", profile.clans);
+    fillUsage("#statsProfileSects tbody", profile.sects);
+
+    let cards = $("#statsProfileCards tbody");
+    cards.empty();
+    $.each(profile.cards || [], function (index, card) {
+        let row = $("<tr/>").addClass("border-top");
+        let name = $("<td/>").append($("<a/>").attr("data-card-id", card.id).addClass("card-name").text(card.name));
+        row.append(name, $("<td/>").text(card.crypt ? "Crypt" : "Library"),
+            $("<td/>").text(card.games), $("<td/>").text(card.copies));
+        cards.append(row);
+    });
+    addCardTooltips("#statsProfileCards");
+    $("#statsProfileSummary").text(
+        `Based on ${profile.gamesWithDeck} game(s) with deck data and ${profile.gamesWithFormat} game(s) with a recorded game type. ` +
+        `Games finished before this was tracked are not included.`);
 }
 
 function createStatsJol(stats) {
