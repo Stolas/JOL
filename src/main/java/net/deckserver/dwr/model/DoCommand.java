@@ -456,6 +456,15 @@ public record DoCommand(JolGame game, GameModel model) {
     }
 
     void open(String player) {
+        if (game.data().isPlayerOpenHand(player)) {
+            // Closing an open hand: show the hand to everyone first so every player
+            // keeps a record of its final state in their notes.
+            List<String> recipients = game.getValidPlayers();
+            game.show(player, RegionType.HAND, Integer.MAX_VALUE, recipients);
+            for (String recipient : recipients) {
+                model.getView(recipient).privateNotesChanged();
+            }
+        }
         game.setOpenHand(player);
     }
 
