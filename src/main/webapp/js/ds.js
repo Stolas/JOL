@@ -2625,21 +2625,70 @@ function renderTournamentGames(games) {
     });
 }
 
+// Past games can number in the thousands, so the list is rendered lazily:
+// each entry is pre-processed once when data arrives (timestamps, sort keys,
+// search text), cards are only built when they scroll into view, and built
+// cards are cached so filtering/sorting just re-orders existing nodes.
+const PAST_GAMES_PAGE_SIZE = 60;
 let pastGamesData = [];
+let pastGamesSignature = null;
+let pastGamesView = [];
+let pastGamesRendered = 0;
+let pastGamesObserver = null;
+let pastGamesFilterTimer = null;
+let pastGamesTooltips = null;
 
 function renderPastGames(history) {
-    pastGamesData = Array.isArray(history) ? history.slice() : [];
+    let list = Array.isArray(history) ? history : [];
+    // The same payload is re-sent on every refresh; skip the work if nothing changed.
+    let signature = list.length + "|" + (list.length ? list[0].ended + "|" + list[list.length - 1].ended : "");
+    if (signature === pastGamesSignature) return;
+    pastGamesSignature = signature;
+    pastGamesData = list.map(preparePastGame);
     renderPastGamesList();
 }
 
 function filterPastGames() {
-    renderPastGamesList();
+    clearTimeout(pastGamesFilterTimer);
+    pastGamesFilterTimer = setTimeout(renderPastGamesList, 150);
+}
+
+function parseIsoMillis(value) {
+    if (!value) return NaN;
+    // Java emits microsecond precision, which not every browser's Date.parse accepts.
+    let ms = Date.parse(String(value).replace(/(\.\d{3})\d+/, "$1"));
+    if (isNaN(ms)) {
+        let m = moment(value, moment.ISO_8601);
+        ms = m.isValid() ? m.valueOf() : NaN;
+    }
+    return ms;
+}
+
+function preparePastGame(entry) {
+    let results = (entry.results || []).slice().sort((a, b) =>
+        (Number(b.gameWin) - Number(a.gameWin)) ||
+        ((+b.victoryPoints || 0) - (+a.victoryPoints || 0)) ||
+        String(a.playerName || "").localeCompare(String(b.playerName || "")));
+    let endedMs = parseIsoMillis(entry.ended);
+    return {
+        entry: entry,
+        results: results,
+        endedMs: endedMs,
+        endedKey: isNaN(endedMs) ? 0 : endedMs,
+        startedMs: parseIsoMillis(entry.started),
+        topVp: results.reduce((mx, r) => Math.max(mx, +r.victoryPoints || 0), 0),
+        haystack: [entry.name]
+            .concat(results.map(r => r.playerName))
+            .concat(results.map(r => r.deckName))
+            .filter(Boolean).join(" ").toLowerCase(),
+        card: null
+    };
 }
 
 function pgEl(tag, cls, text) {
-    let el = $(document.createElement(tag));
-    if (cls) el.attr("class", cls);
-    if (text != null) el.text(String(text));
+    let el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text != null) el.textContent = String(text);
     return el;
 }
 
@@ -2651,116 +2700,152 @@ function pastGameParts(name) {
     return {tournament: false, title: name || "Unnamed game", sub: ""};
 }
 
+function initPastGamesList() {
+    let list = document.getElementById("pastGamesList");
+    if (!list || pastGamesTooltips) return;
+    // One delegated tooltip for the whole list instead of an instance per card.
+    // Uses its own attribute so global tippy('[data-tippy-content]') calls skip these nodes.
+    pastGamesTooltips = tippy.delegate(list, {
+        target: "[data-pg-tip]",
+        theme: "light",
+        content: ref => ref.getAttribute("data-pg-tip")
+    });
+    let pane = document.getElementById("pastGamesPane");
+    if ("IntersectionObserver" in window) {
+        pastGamesObserver = new IntersectionObserver(entries => {
+            if (entries.some(e => e.isIntersecting)) appendPastGamesPage();
+        }, {root: pane, rootMargin: "0px 0px 600px 0px"});
+    }
+}
+
 function renderPastGamesList() {
-    let list = $("#pastGamesList");
-    list.empty();
+    initPastGamesList();
+    let list = document.getElementById("pastGamesList");
+    if (!list) return;
 
     let query = String($("#pastGamesFilter").val() || "").trim().toLowerCase();
     let sort = String($("#pastGamesSort").val() || "newest");
 
-    let endedValue = e => {
-        let m = moment(e.ended, moment.ISO_8601);
-        return m.isValid() ? m.valueOf() : 0;
-    };
-    let topVp = e => (e.results || []).reduce((mx, r) => Math.max(mx, +r.victoryPoints || 0), 0);
-
-    let games = pastGamesData.slice();
+    let games = query ? pastGamesData.filter(g => g.haystack.indexOf(query) !== -1) : pastGamesData.slice();
     if (sort === "oldest") {
-        games.sort((a, b) => endedValue(a) - endedValue(b));
+        games.sort((a, b) => a.endedKey - b.endedKey);
     } else if (sort === "vp") {
-        games.sort((a, b) => topVp(b) - topVp(a));
+        games.sort((a, b) => b.topVp - a.topVp);
     } else if (sort === "players") {
-        games.sort((a, b) => (b.results || []).length - (a.results || []).length);
+        games.sort((a, b) => b.results.length - a.results.length);
     }
 
-    let shown = 0;
-    games.forEach(function (entry) {
-        if (query) {
-            let haystack = [entry.name]
-                .concat((entry.results || []).map(r => r.playerName))
-                .concat((entry.results || []).map(r => r.deckName))
-                .filter(Boolean).join(" ").toLowerCase();
-            if (haystack.indexOf(query) === -1) return;
-        }
-        list.append(buildPastGameCard(entry));
-        shown++;
-    });
+    pastGamesView = games;
+    pastGamesRendered = 0;
+    if (pastGamesObserver) pastGamesObserver.disconnect();
+    list.replaceChildren();
 
     if (pastGamesData.length === 0) {
-        list.append(pgEl("div", "pg-list__empty text-body-secondary text-center py-5",
+        list.appendChild(pgEl("div", "pg-list__empty text-body-secondary text-center py-5",
             "No completed games yet."));
-    } else if (shown === 0) {
-        list.append(pgEl("div", "pg-list__empty text-body-secondary text-center py-5",
+    } else if (games.length === 0) {
+        list.appendChild(pgEl("div", "pg-list__empty text-body-secondary text-center py-5",
             "No games match your filter."));
+    } else {
+        appendPastGamesPage();
     }
 
     $("#pastGamesCount").text(
         query && pastGamesData.length
-            ? shown + " of " + pastGamesData.length + " games"
+            ? games.length + " of " + pastGamesData.length + " games"
             : pastGamesData.length + (pastGamesData.length === 1 ? " game" : " games")
     );
-
-    tippy("#pastGamesList [data-tippy-content]", {theme: "light"});
 }
 
-function buildPastGameCard(entry) {
-    let parts = pastGameParts(entry.name);
-    let results = (entry.results || []).slice().sort((a, b) =>
-        (Number(b.gameWin) - Number(a.gameWin)) ||
-        ((+b.victoryPoints || 0) - (+a.victoryPoints || 0)) ||
-        String(a.playerName || "").localeCompare(String(b.playerName || "")));
+function appendPastGamesPage() {
+    let list = document.getElementById("pastGamesList");
+    if (!list) return;
+    let oldMore = document.getElementById("pastGamesMore");
+    if (oldMore) {
+        if (pastGamesObserver) pastGamesObserver.unobserve(oldMore);
+        oldMore.remove();
+    }
 
-    let endM = moment(entry.ended, moment.ISO_8601);
-    let startM = moment(entry.started, moment.ISO_8601);
+    let end = Math.min(pastGamesRendered + PAST_GAMES_PAGE_SIZE, pastGamesView.length);
+    let fragment = document.createDocumentFragment();
+    for (let i = pastGamesRendered; i < end; i++) {
+        let game = pastGamesView[i];
+        if (!game.card) game.card = buildPastGameCard(game);
+        fragment.appendChild(game.card);
+    }
+    pastGamesRendered = end;
+
+    let remaining = pastGamesView.length - pastGamesRendered;
+    if (remaining > 0) {
+        let more = pgEl("button", "btn btn-outline-secondary btn-sm pg-list__empty",
+            "Show more (" + remaining + " remaining)");
+        more.id = "pastGamesMore";
+        more.type = "button";
+        more.addEventListener("click", appendPastGamesPage);
+        fragment.appendChild(more);
+        list.appendChild(fragment);
+        if (pastGamesObserver) pastGamesObserver.observe(more);
+    } else {
+        list.appendChild(fragment);
+    }
+}
+
+function buildPastGameCard(game) {
+    let entry = game.entry;
+    let parts = pastGameParts(entry.name);
+    let results = game.results;
+    let hasEnd = !isNaN(game.endedMs);
+    let hasStart = !isNaN(game.startedMs);
 
     let card = pgEl("div", "pg-card");
 
-    let head = pgEl("div", "pg-card__head").appendTo(card);
-    let titleRow = pgEl("div", "d-flex align-items-start justify-content-between gap-2").appendTo(head);
-    let title = pgEl("div", "pg-card__title").appendTo(titleRow);
-    title.append(pgEl("span", null, parts.title));
-    if (parts.sub) title.append(pgEl("span", "pg-card__sub", " · " + parts.sub));
-    pgEl("span",
+    let head = card.appendChild(pgEl("div", "pg-card__head"));
+    let titleRow = head.appendChild(pgEl("div", "d-flex align-items-start justify-content-between gap-2"));
+    let title = titleRow.appendChild(pgEl("div", "pg-card__title"));
+    title.appendChild(pgEl("span", null, parts.title));
+    if (parts.sub) title.appendChild(pgEl("span", "pg-card__sub", " · " + parts.sub));
+    titleRow.appendChild(pgEl("span",
         "badge pg-card__badge " + (parts.tournament ? "text-bg-primary" : "text-bg-secondary"),
-        parts.tournament ? "Tournament" : "Casual").appendTo(titleRow);
+        parts.tournament ? "Tournament" : "Casual"));
 
-    let meta = pgEl("div", "pg-card__meta").appendTo(head);
-    let ended = pgEl("span", null, endM.isValid() ? "ended " + endM.fromNow() : "ended " + (entry.ended || "unknown"));
-    if (endM.isValid()) ended.attr("data-tippy-content", endM.tz("UTC").format("D MMM YYYY, HH:mm [UTC]"));
-    meta.append(ended);
-    if (endM.isValid() && startM.isValid() && endM.isAfter(startM)) {
-        meta.append(pgEl("span", null, " · lasted " + endM.from(startM, true)));
+    let meta = head.appendChild(pgEl("div", "pg-card__meta"));
+    let endM = hasEnd ? moment(game.endedMs) : null;
+    let ended = meta.appendChild(pgEl("span", null, hasEnd ? "ended " + endM.fromNow() : "ended " + (entry.ended || "unknown")));
+    if (hasEnd) ended.setAttribute("data-pg-tip", endM.tz("UTC").format("D MMM YYYY, HH:mm [UTC]"));
+    if (hasEnd && hasStart && game.endedMs > game.startedMs) {
+        meta.appendChild(pgEl("span", null, " · lasted " + moment.duration(game.endedMs - game.startedMs).humanize()));
     }
-    meta.append(pgEl("span", null, " · " + results.length + (results.length === 1 ? " player" : " players")));
+    meta.appendChild(pgEl("span", null, " · " + results.length + (results.length === 1 ? " player" : " players")));
 
-    let playersBox = pgEl("div", "pg-players").appendTo(card);
+    let playersBox = card.appendChild(pgEl("div", "pg-players"));
     results.forEach(function (r, i) {
         let vp = +r.victoryPoints || 0;
         let isWinner = !!r.gameWin;
         let rowClass = "pg-player";
         if (isWinner) rowClass += " pg-player--winner";
         else if (vp === 0) rowClass += " pg-player--zero";
-        let row = pgEl("div", rowClass).appendTo(playersBox);
+        let row = playersBox.appendChild(pgEl("div", rowClass));
 
         if (isWinner) {
-            pgEl("i", "bi bi-trophy-fill pg-player__rank pg-player__rank--win").appendTo(row);
+            row.appendChild(pgEl("i", "bi bi-trophy-fill pg-player__rank pg-player__rank--win"));
         } else {
-            pgEl("span", "pg-player__rank", i + 1).appendTo(row);
+            row.appendChild(pgEl("span", "pg-player__rank", i + 1));
         }
 
-        let main = pgEl("div", "pg-player__main").appendTo(row);
-        pgEl("span", "pg-player__name", r.playerName || "—").appendTo(main);
+        let main = row.appendChild(pgEl("div", "pg-player__main"));
+        main.appendChild(pgEl("span", "pg-player__name", r.playerName || "—"));
         let deck = r.deckName && r.deckName !== "-- no deck name --" ? r.deckName : "";
         if (deck) {
-            pgEl("span", "pg-player__deck", deck).attr("title", deck).appendTo(main);
+            let deckEl = main.appendChild(pgEl("span", "pg-player__deck", deck));
+            deckEl.title = deck;
         } else {
-            pgEl("span", "pg-player__deck pg-player__deck--empty", "no deck recorded").appendTo(main);
+            main.appendChild(pgEl("span", "pg-player__deck pg-player__deck--empty", "no deck recorded"));
         }
 
-        let score = pgEl("span", "pg-player__score").appendTo(row);
-        if (vp > 0) score.append(pgEl("span", "pg-vp", vp + " VP"));
-        if (isWinner) score.append(pgEl("span", "pg-gw", "GW"));
-        if (vp === 0 && !isWinner) score.append(pgEl("span", "pg-player__none", "–"));
+        let score = row.appendChild(pgEl("span", "pg-player__score"));
+        if (vp > 0) score.appendChild(pgEl("span", "pg-vp", vp + " VP"));
+        if (isWinner) score.appendChild(pgEl("span", "pg-gw", "GW"));
+        if (vp === 0 && !isWinner) score.appendChild(pgEl("span", "pg-player__none", "–"));
     });
 
     return card;
