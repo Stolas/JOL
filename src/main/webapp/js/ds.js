@@ -161,6 +161,24 @@ let wsPongTimeout = null;
 let player = null;
 let currentPage = 'main';
 let USER_TIMEZONE = moment.tz.guess();
+
+// Game chat/history timestamps are ISO-8601 (with offset) for new entries; older entries hold a
+// pre-formatted "d-MMM HH:mm" server-time string. Returns {date, time, title} in the viewer's zone,
+// or the legacy string split as-is when it can't be parsed.
+function formatChatTimestamp(raw) {
+    let value = String(raw || "").trim();
+    let m = moment(value, moment.ISO_8601, true);
+    if (m.isValid()) {
+        let local = m.tz(USER_TIMEZONE);
+        return {
+            date: local.format("D-MMM"),
+            time: local.format("HH:mm"),
+            title: local.format("D-MMM-YYYY HH:mm z")
+        };
+    }
+    let parts = value.split(' ', 2);
+    return {date: parts[0] || "", time: parts[1] || "", title: null};
+}
 let gameChatLastDay = null;
 let globalChatLastPlayer = null;
 let globalChatLastDay = null;
@@ -401,7 +419,7 @@ function callbackAdmin(data) {
     $.each(data.userRoles, function (index, value) {
         let playerRow = $("<tr/>");
         let nameCell = $("<td/>").text(value.name);
-        let onlineCell = $("<td/>").text(moment(value.lastOnline).tz("UTC").format("D-MMM-YY HH:mm z"));
+        let onlineCell = $("<td/>").text(moment(value.lastOnline).tz(USER_TIMEZONE).format("D-MMM-YY HH:mm z"));
         function roleCell(role) {
             let btn = value.roles.includes(role)
                 ? createButton({html: '<i class="bi bi-x"></i>', class: "btn btn-outline-secondary btn-sm", confirm: "Are you sure you want to remove this role?"}, DS.setRole, value.name, role, false)
@@ -431,7 +449,7 @@ function callbackAdmin(data) {
     $.each(data.players, function (index, value) {
         let playerRow = $("<tr/>");
         let nameCell = $("<td/>").text(value.name);
-        let onlineCell = $("<td/>").text(moment(value.lastOnline).tz("UTC").format("D-MMM-YY HH:mm z"));
+        let onlineCell = $("<td/>").text(moment(value.lastOnline).tz(USER_TIMEZONE).format("D-MMM-YY HH:mm z"));
         let legacyDeckCell = $("<td/>").text(value.legacyDeckCount);
         let modernDeckCell = $("<td/>").text(value.modernDeckCount);
         let deletePlayerButton = value.activeGamesCount === 0 ? createButton({
@@ -468,11 +486,11 @@ function callbackAdmin(data) {
                 let nameCell = $("<td/>").attr('rowspan', playerCount).text(gameEntry.gameName).on('click', function () {
                     doNav('g' + gameEntry.gameId);
                 });
-                let timestampCell = $("<td/>").attr('rowspan', playerCount).text(moment(gameEntry.gameTimestamp).tz("UTC").format("D-MMM-YY HH:mm z"));
+                let timestampCell = $("<td/>").attr('rowspan', playerCount).text(moment(gameEntry.gameTimestamp).tz(USER_TIMEZONE).format("D-MMM-YY HH:mm z"));
                 row.append(nameCell, timestampCell);
             }
             let playerCell = $("<td/>").text(key);
-            let playerTimeCell = $("<td/>").text(moment(value).tz("UTC").format("D-MMM-YY HH:mm z"));
+            let playerTimeCell = $("<td/>").text(moment(value).tz(USER_TIMEZONE).format("D-MMM-YY HH:mm z"));
             row.append(playerCell, playerTimeCell);
             if (firstPlayerRow) {
                 let endGameCell = $("<td/>").attr('rowspan', playerCount);
@@ -1752,7 +1770,7 @@ function callbackTournament(data) {
     $("#finalsTourDetail").addClass("d-none");
 
     $.each(data.tournaments, function(index, tournament) {
-        let registrationEnds = moment(tournament.registrationEndTime).tz("UTC");
+        let registrationEnds = moment(tournament.registrationEndTime).tz(USER_TIMEZONE);
         let badge = tournament.registered
             ? $("<span class='badge text-bg-success ms-2'>Registered</span>")
             : $("<span class='badge text-bg-secondary ms-2'>Open</span>");
@@ -1813,7 +1831,7 @@ function showOpenTournamentDetail(tournament, data) {
 
     // Rules
     let rulesDiv = $("#openTourRules").empty();
-    let registrationEnds = moment(tournament.registrationEndTime).tz("UTC");
+    let registrationEnds = moment(tournament.registrationEndTime).tz(USER_TIMEZONE);
     rulesDiv.append($("<p/>").addClass("text-muted small mb-1").text("Registration closes " + moment().to(registrationEnds)));
     if (tournament.rules && tournament.rules.length) {
         let ul = $("<ul/>");
@@ -2416,9 +2434,9 @@ function renderGameChat(data) {
     let scrollToBottom = isScrolledToBottom(container);
     $.each(data, function (index, line) {
         const parts = line.split('||', 3);
-        const dateAndTime = parts[0].split(' ', 2);
-        const date = dateAndTime[0];
-        const time = dateAndTime[1];
+        const stamp = formatChatTimestamp(parts[0]);
+        const date = stamp.date;
+        const time = stamp.time;
         const playerSource = parts[1];
         const message = parts[2]
             .replaceAll("&#64;"+player, "<span style='background-color: #D4D7F9; color:black'>@"+player+"</span>")
@@ -2431,6 +2449,7 @@ function renderGameChat(data) {
             timestamp = date + ' ' + time;
         }
         let timeSpan = $("<span/>").text(timestamp).addClass('chat-timestamp');
+        if (stamp.title) timeSpan.attr("title", stamp.title);
         let playerLabel = playerSource === "null" ? '' : $("<b/>").text(playerSource);
         let lineElement = $('<p/>').addClass('chat').append(timeSpan, ' ', playerLabel, ' ', message);
         container.append(lineElement);
@@ -2465,14 +2484,14 @@ function renderGlobalChat(data) {
             return;
         }
 
-        let day = moment(chat.timestamp).tz("UTC").format("D MMMM");
+        let day = moment(chat.timestamp).tz(USER_TIMEZONE).format("D MMMM");
         if (globalChatLastDay !== day) {
             let dayBreak = $('<div class="chat-day-break"><span class="chat-day-label">' + day + '</span></div>');
             container.append(dayBreak);
         }
 
-        let timestamp = moment(chat.timestamp).tz("UTC").format("HH:mm");
-        let userTimestamp = moment(chat.timestamp).tz(USER_TIMEZONE).format("D-MMM HH:mm z");
+        let timestamp = moment(chat.timestamp).tz(USER_TIMEZONE).format("HH:mm");
+        let userTimestamp = moment(chat.timestamp).tz("UTC").format("D-MMM HH:mm z");
         let chatLine = $("<p/>").addClass("chat");
         let timeOutput = $("<span/>").text(timestamp).attr("title", userTimestamp).addClass('chat-timestamp');
         let playerLabel = globalChatLastPlayer === chat.player && globalChatLastDay === day ? "" : "<b>" + chat.player + "</b> ";
@@ -2578,7 +2597,7 @@ function renderOnline(div, who) {
     }
     $("#online-users-header").text("Online (" + who.length + ")");
     $.each(who, function (index, playerEntry) {
-        let lastOnline = moment(playerEntry.lastOnline).tz("UTC");
+        let lastOnline = moment(playerEntry.lastOnline).tz(USER_TIMEZONE);
         let sinceLastOnline = moment.duration(moment().diff(lastOnline)).asMinutes();
         let flag = playerEntry.country
             ? `<span data-tippy-content="${regionNames.of(playerEntry.country)}" class="fi fi-${playerEntry.country.toLowerCase()} fis"></span>`
@@ -2606,7 +2625,7 @@ function renderActiveGames(games) {
         let gameRow = $("<tr/>");
         let gameLink = $("<td/>").html(renderGameLink(gameEntry));
         let turn = $("<td/>").text(gameEntry.turn);
-        let timestamp = $("<td/>").text(moment(gameEntry.timestamp).tz("UTC").format("D-MMM HH:mm z"));
+        let timestamp = $("<td/>").text(moment(gameEntry.timestamp).tz(USER_TIMEZONE).format("D-MMM HH:mm z"));
         gameRow.append(gameLink, turn, timestamp);
         activeGames.append(gameRow);
     });
@@ -2619,7 +2638,7 @@ function renderTournamentGames(games) {
         let gameRow = $("<tr/>");
         let gameLink = $("<td/>").html(renderGameLink(gameEntry));
         let turn = $("<td/>").text(gameEntry.turn);
-        let timestamp = $("<td/>").text(moment(gameEntry.timestamp).tz("UTC").format("D-MMM HH:mm z"));
+        let timestamp = $("<td/>").text(moment(gameEntry.timestamp).tz(USER_TIMEZONE).format("D-MMM HH:mm z"));
         gameRow.append(gameLink, turn, timestamp);
         tournamentGames.append(gameRow);
     });
@@ -2726,7 +2745,7 @@ function buildPastGameCard(entry) {
 
     let meta = pgEl("div", "pg-card__meta").appendTo(head);
     let ended = pgEl("span", null, endM.isValid() ? "ended " + endM.fromNow() : "ended " + (entry.ended || "unknown"));
-    if (endM.isValid()) ended.attr("data-tippy-content", endM.tz("UTC").format("D MMM YYYY, HH:mm [UTC]"));
+    if (endM.isValid()) ended.attr("data-tippy-content", endM.tz(USER_TIMEZONE).format("D MMM YYYY, HH:mm z"));
     meta.append(ended);
     if (endM.isValid() && startM.isValid() && endM.isAfter(startM)) {
         meta.append(pgEl("span", null, " · lasted " + endM.from(startM, true)));
@@ -2814,9 +2833,9 @@ function navigate(data) {
         checkNotificationBanner(data.notificationsEnabled, data.hasSubscriptions);
     }
     $("#message").html(data.message)
-    let timestamp = moment(data.stamp).tz("UTC").format("D-MMM HH:mm z");
-    let userTimestamp = moment(data.stamp).tz(USER_TIMEZONE).format("D-MMM HH:mm z");
-    $('#timeStamp').text(timestamp).attr("title", userTimestamp);
+    let timestamp = moment(data.stamp).tz(USER_TIMEZONE).format("D-MMM HH:mm z");
+    let utcTimestamp = moment(data.stamp).tz("UTC").format("D-MMM HH:mm z");
+    $('#timeStamp').text(timestamp).attr("title", utcTimestamp);
     renderDesktopViewButton();
 }
 
@@ -3134,12 +3153,14 @@ function loadHistory(data) {
     let historyDiv = $("#gameHistory");
     historyDiv.empty();
     $.each(data, function (index, content) {
-        const dateAndTime = content.timestamp;
+        const stamp = formatChatTimestamp(content.timestamp);
+        const dateAndTime = (stamp.date + ' ' + stamp.time).trim();
         const playerSource = content.source;
         const message = content.message
             .replaceAll("&#64;"+player, "<span style='background-color: #D4D7F9; color:black'>@"+player+"</span>")
             .replaceAll("&#64;All", "<span style='background-color: #D4D7F9; color:black'>@All</span>");
         let timeSpan = $("<span/>").text(dateAndTime).addClass('chat-timestamp');
+        if (stamp.title) timeSpan.attr("title", stamp.title);
         let playerLabel = playerSource === "null" ? '' : $("<b/>").text(playerSource);
         let lineElement = $('<p/>').addClass('chat').append(timeSpan, ' ', playerLabel, ' ', message);
         historyDiv.append(lineElement);

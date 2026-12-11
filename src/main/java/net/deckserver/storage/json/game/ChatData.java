@@ -10,8 +10,6 @@ import java.time.format.DateTimeFormatter;
 @Data
 public class ChatData {
 
-    private static final DateTimeFormatter SIMPLE_FORMAT = DateTimeFormatter.ofPattern("d-MMM HH:mm ");
-
     private String timestamp;
     private String message;
     private String source;
@@ -21,7 +19,9 @@ public class ChatData {
     }
 
     public ChatData(String message, String source, String command) {
-        this.timestamp = OffsetDateTime.now().format(SIMPLE_FORMAT);
+        // Stored as ISO-8601 with offset so the browser can render it in the viewer's own time zone.
+        // Older entries may still hold the legacy "d-MMM HH:mm" server-time format; the client shows those as-is.
+        this.timestamp = OffsetDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
         this.message = message;
         this.source = source;
         this.command = command;
