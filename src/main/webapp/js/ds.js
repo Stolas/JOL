@@ -370,6 +370,7 @@ function checkVersion(newVersion) {
 function callbackAllGames(data) {
     renderActiveGames(data.games);
     renderPastGames(data.history);
+    renderWatchTournamentGames(data.games, data.history);
 }
 
 $(document).on('shown.bs.tab', '[data-bs-target="#pastGamesPane"]', function () {
@@ -2612,17 +2613,38 @@ function renderActiveGames(games) {
     });
 }
 
-function renderTournamentGames(games) {
-    let tournamentGames = $("#tournamentGames tbody");
-    tournamentGames.empty();
-    $.each(games, function (index, gameEntry) {
+// Tournament games are tagged server-side for active games. Completed games
+// carry no tournament field, so match the names TournamentJob gives them
+// (same rule as StatisticsResource.isTournamentGame).
+function isTournamentGameName(name) {
+    return /Final Table/.test(name || "") || /Round\s+\d+\s*-\s*Table\s+\d+/.test(name || "");
+}
+
+function renderWatchTournamentGames(games, history) {
+    let tbody = $("#watchTournamentGames tbody");
+    tbody.empty();
+    let active = (games || []).filter(g => g.tournament);
+    if (active.length === 0) {
+        tbody.append($("<tr/>").append($("<td colspan='3' class='text-body-secondary'/>")
+            .text("No tournament games in progress.")));
+    }
+    $.each(active, function (index, gameEntry) {
         let gameRow = $("<tr/>");
         let gameLink = $("<td/>").html(renderGameLink(gameEntry));
         let turn = $("<td/>").text(gameEntry.turn);
         let timestamp = $("<td/>").text(moment(gameEntry.timestamp).tz("UTC").format("D-MMM HH:mm z"));
         gameRow.append(gameLink, turn, timestamp);
-        tournamentGames.append(gameRow);
+        tbody.append(gameRow);
     });
+
+    let list = $("#watchTournamentPastList");
+    list.empty();
+    let past = (history || []).filter(e => isTournamentGameName(e.name));
+    if (past.length === 0) {
+        list.append(pgEl("div", "pg-list__empty text-body-secondary text-center py-4",
+            "No completed tournament games yet."));
+    }
+    past.forEach(entry => list.append(buildPastGameCard(entry)));
 }
 
 let pastGamesData = [];

@@ -13,12 +13,14 @@ public class GameSummaryBean {
     private final String gameId;
     private final String turn;
     private final String timestamp;
+    private final boolean tournament;
 
     public GameSummaryBean(String gameName) {
         this.gameName = gameName;
         this.gameId = GameService.get(gameName).getId();
         this.turn = GameService.getGameByName(gameName).getTurnLabel();
         this.timestamp = JolAdmin.getGameTimeStamp(gameName).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+        this.tournament = JolAdmin.isTournament(gameName);
     }
 
 }
