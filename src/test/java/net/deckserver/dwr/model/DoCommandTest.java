@@ -802,6 +802,27 @@ public class DoCommandTest {
     }
 
     @Test
+    void openHandDoesNotShow() throws CommandException {
+        worker.doCommand("Player3", "open");
+        assertTrue(game.data().isPlayerOpenHand("Player3"));
+        assertThat(game.getPrivateNotes("Player2"), not(containsString("Player3's Hand")));
+        assertThat(getLastMessage(), is("plays now with an open hand"));
+    }
+
+    @Test
+    void closeHandShowsHandToEveryoneFirst() throws CommandException {
+        worker.doCommand("Player3", "open");
+        worker.doCommand("Player3", "open");
+        assertFalse(game.data().isPlayerOpenHand("Player3"));
+        for (String p : List.of("Player1", "Player2", "Player3", "Player4", "Player5")) {
+            assertThat(game.getPrivateNotes(p), containsString("7 cards of Player3's Hand"));
+        }
+        var chats = ChatService.getChats("command-test");
+        assertThat(chats.get(chats.size() - 2).getMessage(), containsString("shows everyone 7 cards of their Hand."));
+        assertThat(getLastMessage(), is("NO longer plays now with an open hand"));
+    }
+
+    @Test
     void showPlayer() throws CommandException {
         assertThat(game.getPrivateNotes("Player4"), is(""));
         worker.doCommand("Player3", "show hand Player4 all");
