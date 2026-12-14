@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -24,8 +25,6 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 @Tag("Builder")
@@ -37,9 +36,6 @@ public class CardDatabaseBuilder {
     private static final String CRYPT_FILE = "vtescrypt";
     private static final String PLAYTEST = "_playtest";
     private static final String KRCG_CARD_IMAGE_BASE_URL = "https://static.krcg.org/card/";
-    // VEKN files a leading article as a suffix ("Art Hole, New York, The"), but KRCG names images
-    // after the name as printed, with the article in front ("theartholenewyork.jpg").
-    private static final Pattern TRAILING_ARTICLE = Pattern.compile("^(.+), (The|An|A|El|La|Le|Les|Los|Il)$");
 
     @Test
     public void buildCardDatabase() throws Exception {
@@ -76,7 +72,7 @@ public class CardDatabaseBuilder {
             Path outputImagePath = outputPath.resolve(outputPrefix).resolve("images").resolve(id);
             Files.createDirectories(outputImagePath.getParent());
 
-            if (Files.exists(outputImagePath)) {
+            if (isValidImage(outputImagePath)) {
                 logger.debug("Skipping image download/copy (already exists): {}", outputImagePath);
             } else if (summaryCard.isPlayTest()) {
                 String inputPrefix = "playtest";
@@ -84,17 +80,21 @@ public class CardDatabaseBuilder {
                 assert inputImagePath.toFile().exists() : String.format("Image %s does not exist - %s", inputImagePath, summaryCard.getDisplayName());
                 Files.copy(inputImagePath, outputImagePath, StandardCopyOption.REPLACE_EXISTING);
             } else {
-                URI imageUri = URI.create(KRCG_CARD_IMAGE_BASE_URL + generateKrcgImageName(summaryCard));
+                URI imageUri = URI.create(KRCG_CARD_IMAGE_BASE_URL + generateImageName(summaryCard));
                 HttpRequest request = HttpRequest.newBuilder(imageUri)
                         .GET()
                         .header("User-Agent", "DeckServer-CardDatabaseBuilder")
                         .build();
                 logger.info("Downloading missing image for {}", summaryCard.getDisplayName());
 
-                HttpResponse<Path> response = httpClient.send(request, HttpResponse.BodyHandlers.ofFile(outputImagePath));
-                if (response.statusCode() != 200) {
+                // Download into memory and only write the file once it is a real image. Writing straight to
+                // the output path left an error page behind on a failed download, which later runs then
+                // skipped as "already exists" and published as a broken image.
+                HttpResponse<byte[]> response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
+                if (response.statusCode() != 200 || !isJpeg(response.body())) {
                     throw new IllegalStateException("Failed to download image " + imageUri + " (HTTP " + response.statusCode() + ") for " + summaryCard.getDisplayName());
                 }
+                Files.write(outputImagePath, response.body());
             }
 
             // Process HTML
@@ -152,21 +152,26 @@ public class CardDatabaseBuilder {
         return summaryCards;
     }
 
+    /**
+     * An existing output image is only reused if it is a real JPEG; anything else (an empty file or a
+     * saved error page from an earlier failed download) is fetched again.
+     */
+    static boolean isValidImage(Path path) throws IOException {
+        if (!Files.isRegularFile(path)) {
+            return false;
+        }
+        try (InputStream in = Files.newInputStream(path)) {
+            return isJpeg(in.readNBytes(3));
+        }
+    }
+
+    static boolean isJpeg(byte[] data) {
+        return data != null && data.length >= 3
+                && (data[0] & 0xFF) == 0xFF && (data[1] & 0xFF) == 0xD8 && (data[2] & 0xFF) == 0xFF;
+    }
+
     private String generateImageName(SummaryCard card) {
-        return generateImageName(card, card.getDisplayName());
-    }
-
-    static String generateKrcgImageName(SummaryCard card) {
-        return generateImageName(card, articleFirst(card.getDisplayName()));
-    }
-
-    static String articleFirst(String name) {
-        Matcher matcher = TRAILING_ARTICLE.matcher(name);
-        return matcher.matches() ? matcher.group(2) + " " + matcher.group(1) : name;
-    }
-
-    private static String generateImageName(SummaryCard card, String displayName) {
-        String name = displayName.toLowerCase()
+        String name = card.getDisplayName().toLowerCase()
                 .replaceAll("œ", "oe")
                 .replaceAll("[áäã]", "a")
                 .replaceAll("[èéëêě]", "e")
