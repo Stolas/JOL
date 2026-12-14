@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -71,7 +72,7 @@ public class CardDatabaseBuilder {
             Path outputImagePath = outputPath.resolve(outputPrefix).resolve("images").resolve(id);
             Files.createDirectories(outputImagePath.getParent());
 
-            if (Files.exists(outputImagePath)) {
+            if (isValidImage(outputImagePath)) {
                 logger.debug("Skipping image download/copy (already exists): {}", outputImagePath);
             } else if (summaryCard.isPlayTest()) {
                 String inputPrefix = "playtest";
@@ -86,10 +87,14 @@ public class CardDatabaseBuilder {
                         .build();
                 logger.info("Downloading missing image for {}", summaryCard.getDisplayName());
 
-                HttpResponse<Path> response = httpClient.send(request, HttpResponse.BodyHandlers.ofFile(outputImagePath));
-                if (response.statusCode() != 200) {
+                // Download into memory and only write the file once it is a real image. Writing straight to
+                // the output path left an error page behind on a failed download, which later runs then
+                // skipped as "already exists" and published as a broken image.
+                HttpResponse<byte[]> response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
+                if (response.statusCode() != 200 || !isJpeg(response.body())) {
                     throw new IllegalStateException("Failed to download image " + imageUri + " (HTTP " + response.statusCode() + ") for " + summaryCard.getDisplayName());
                 }
+                Files.write(outputImagePath, response.body());
             }
 
             // Process HTML
@@ -145,6 +150,24 @@ public class CardDatabaseBuilder {
         cryptCards.forEach(cryptCard -> summaryCards.add(new SummaryCard(cryptCard)));
 
         return summaryCards;
+    }
+
+    /**
+     * An existing output image is only reused if it is a real JPEG; anything else (an empty file or a
+     * saved error page from an earlier failed download) is fetched again.
+     */
+    static boolean isValidImage(Path path) throws IOException {
+        if (!Files.isRegularFile(path)) {
+            return false;
+        }
+        try (InputStream in = Files.newInputStream(path)) {
+            return isJpeg(in.readNBytes(3));
+        }
+    }
+
+    static boolean isJpeg(byte[] data) {
+        return data != null && data.length >= 3
+                && (data[0] & 0xFF) == 0xFF && (data[1] & 0xFF) == 0xD8 && (data[2] & 0xFF) == 0xFF;
     }
 
     private String generateImageName(SummaryCard card) {
